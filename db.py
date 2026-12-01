@@ -6,7 +6,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 TZ = ZoneInfo("Asia/Tashkent")
-DB_PATH = Path(__file__).parent / "data" / "sorov.db"
+DB_PATH = Path(__file__).resolve().parent / "data" / "sorov.db"
 
 
 def _conn() -> sqlite3.Connection:
