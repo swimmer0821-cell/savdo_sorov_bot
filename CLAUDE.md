@@ -1,7 +1,7 @@
 # CLAUDE.md — Savdo Daftar So'rovnoma
 
 - Назначение: анкета продавцов для проверки спроса на продукт Savdo Daftar (@savdodaftar_uz_bot — отдельный будущий продукт для клиентов, не этот бот).
-- Стек: Python 3.11+, aiogram 3, SQLite (`data/sorov.db`), polling, systemd-служба `savdo_sorov`, папка `/opt/savdo_sorov` на сервере DigitalOcean LAZA.
+- Стек: Python 3.11+, aiogram 3, SQLite (`data/sorov.db`), polling, systemd-служба `laza_sorov_bot`, папка `/opt/laza_sorov_bot` на сервере DigitalOcean LAZA.
 - Вопросы на узбекском (латиница) — в `questions.py`; подписи для Excel/владельца — словарь `RU` там же. Меняя вопрос, меняй и `RU`, и `report.py` при необходимости.
 - Доступ: владельцы — `ADMIN_IDS` в `.env`; агенты — таблица `agents` (выдаются кнопкой «Разрешить»).
 - Секреты только в `.env` на сервере, владелец вписывает их сам. `.env`, `data/`, `logs/` не коммитить.

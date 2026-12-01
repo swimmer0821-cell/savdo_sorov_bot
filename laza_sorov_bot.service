@@ -3,8 +3,8 @@ Description=Savdo Daftar - So'rovnoma bot
 After=network-online.target
 
 [Service]
-WorkingDirectory=/opt/savdo_sorov
-ExecStart=/opt/savdo_sorov/.venv/bin/python bot.py
+WorkingDirectory=/opt/laza_sorov_bot
+ExecStart=/opt/laza_sorov_bot/.venv/bin/python bot.py
 Restart=always
 RestartSec=5
 

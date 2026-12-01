@@ -13,18 +13,18 @@
 
 ## Файлы
 - `bot.py` — бот; `questions.py` — тексты вопросов; `db.py` — база (SQLite, `data/sorov.db`);
-  `report.py` — сводка и Excel; `install.sh`, `savdo_sorov.service` — установка на сервер.
+  `report.py` — сводка и Excel; `install.sh`, `laza_sorov_bot.service` — установка на сервер.
 
 ## Установка на сервер (Termius, «LAZA сервер»)
 ```bash
-git clone https://github.com/swimmer0821-cell/savdo_sorov_bot.git /opt/savdo_sorov
-bash /opt/savdo_sorov/install.sh
-nano /opt/savdo_sorov/.env        # вписать BOT_TOKEN и ADMIN_IDS, сохранить Ctrl+O, Enter, Ctrl+X
-systemctl restart savdo_sorov
-journalctl -u savdo_sorov -n 20   # проверка: должна быть строка «Бот анкеты запущен»
+git clone https://github.com/swimmer0821-cell/savdo_sorov_bot.git /opt/laza_sorov_bot
+bash /opt/laza_sorov_bot/install.sh
+nano /opt/laza_sorov_bot/.env        # вписать BOT_TOKEN и ADMIN_IDS, сохранить Ctrl+O, Enter, Ctrl+X
+systemctl restart laza_sorov_bot
+journalctl -u laza_sorov_bot -n 20   # проверка: должна быть строка «Бот анкеты запущен»
 ```
 
 ## Обновление
 ```bash
-cd /opt/savdo_sorov && git pull && bash install.sh && systemctl restart savdo_sorov
+cd /opt/laza_sorov_bot && git pull && bash install.sh && systemctl restart laza_sorov_bot
 ```
