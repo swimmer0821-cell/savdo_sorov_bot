@@ -40,6 +40,10 @@ def init() -> None:
                 q3 TEXT, q4 TEXT, q5 TEXT, q6 TEXT, q7 TEXT
             )"""
         )
+        # Язык анкеты (добавлен 02.12.2026): для старых баз дописываем столбец
+        cols = [r[1] for r in con.execute("PRAGMA table_info(answers)").fetchall()]
+        if "lang" not in cols:
+            con.execute("ALTER TABLE answers ADD COLUMN lang TEXT DEFAULT 'uz'")
 
 
 def now_str() -> str:
@@ -76,12 +80,12 @@ def save_answer(d: dict) -> int:
     with _conn() as con:
         cur = con.execute(
             """INSERT INTO answers (created_at, agent_id, agent_name, shop, seller, phone,
-                   q1, q1_program, q2, q2_other, q3, q4, q5, q6, q7)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   q1, q1_program, q2, q2_other, q3, q4, q5, q6, q7, lang)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (
                 now_str(), d["agent_id"], d["agent_name"], d["shop"], d["seller"], d.get("phone", ""),
                 d["q1"], d.get("q1_program", ""), json.dumps(d["q2"]), d.get("q2_other", ""),
-                d["q3"], d["q4"], d["q5"], d["q6"], d["q7"],
+                d["q3"], d["q4"], d["q5"], d["q6"], d["q7"], d.get("lang", "uz"),
             ),
         )
         return cur.lastrowid

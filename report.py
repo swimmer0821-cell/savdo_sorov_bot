@@ -52,7 +52,7 @@ def build_excel(rows: list[dict], path: Path) -> Path:
     head = ["№", "Дата", "Агент", "Магазин", "Продавец", "Телефон",
             "Как ведёт учёт", "Программа", "Что труднее всего", "Другое",
             "Забывали долг", "Telegram каждый день", "Нужен ли бот",
-            "Сколько готов платить", "Пробует 2 недели"]
+            "Сколько готов платить", "Пробует 2 недели", "Язык"]
     ws.append(head)
     for r in rows:
         ws.append([
@@ -60,12 +60,12 @@ def build_excel(rows: list[dict], path: Path) -> Path:
             _ru("q1", r["q1"]), r["q1_program"],
             "; ".join(_ru("q2", c) for c in r["q2"]), r["q2_other"],
             _ru("q3", r["q3"]), _ru("q4", r["q4"]), _ru("q5", r["q5"]),
-            _ru("q6", r["q6"]), _ru("q7", r["q7"]),
+            _ru("q6", r["q6"]), _ru("q7", r["q7"]), _ru("lang", r.get("lang") or "uz"),
         ])
     bold, fill = Font(bold=True), PatternFill("solid", fgColor="DDEBF7")
     for cell in ws[1]:
         cell.font, cell.fill = bold, fill
-    widths = [5, 17, 16, 22, 16, 15, 14, 14, 45, 20, 12, 12, 16, 18, 12]
+    widths = [5, 17, 16, 22, 16, 15, 14, 14, 45, 20, 12, 12, 16, 18, 12, 11]
     for i, w in enumerate(widths, 1):
         ws.column_dimensions[get_column_letter(i)].width = w
     ws.freeze_panes = "A2"

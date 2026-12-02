@@ -43,9 +43,11 @@ logging.basicConfig(
 log = logging.getLogger("sorov")
 router = Router()
 
-# Кнопки нижнего меню
-BTN_NEW = "📝 Yangi so'rovnoma"
-BTN_CANCEL = "❌ Bekor qilish"
+# Кнопки нижнего меню (на двух языках)
+BTN_NEW = "📝 Yangi so'rovnoma / Новая анкета"
+BTN_NEW_OLD = "📝 Yangi so'rovnoma"          # старая надпись — у кого осталась старая клавиатура
+BTN_CANCEL = "❌ Bekor qilish / Отмена"
+BTN_CANCEL_OLD = "❌ Bekor qilish"
 BTN_RESULTS = "📊 Итоги"
 BTN_AGENTS = "👥 Агенты"
 
@@ -75,18 +77,22 @@ CANCEL_MENU = ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text=BTN_CANCEL)]], 
 def kb(q: str, options: dict) -> InlineKeyboardMarkup:
     """Кнопки ответа на вопрос — по одной в строке."""
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text=t, callback_data=f"a:{q}:{code}")] for code, t in options.items()
+        [InlineKeyboardButton(text=txt, callback_data=f"a:{q}:{code}")] for code, txt in options.items()
     ])
 
 
-def kb_q2(chosen: list[str]) -> InlineKeyboardMarkup:
-    """Кнопки 2-го вопроса: можно отметить несколько, внизу «Tayyor»."""
+def kb_q2(lang: str, chosen: list[str]) -> InlineKeyboardMarkup:
+    """Кнопки 2-го вопроса: можно отметить несколько, внизу «Tayyor / Готово»."""
     rows = [
-        [InlineKeyboardButton(text=("✅ " if code in chosen else "▫️ ") + t, callback_data=f"t:q2:{code}")]
-        for code, t in Q.Q2_OPTIONS.items()
+        [InlineKeyboardButton(text=("✅ " if code in chosen else "▫️ ") + txt, callback_data=f"t:q2:{code}")]
+        for code, txt in Q.t(lang, "Q2_OPTIONS").items()
     ]
-    rows.append([InlineKeyboardButton(text="Tayyor ✅", callback_data="d:q2")])
+    rows.append([InlineKeyboardButton(text=Q.t(lang, "DONE"), callback_data="d:q2")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def lang_of(state: FSMContext) -> str:
+    return (await state.get_data()).get("lang", "uz")
 
 
 # ---------- Фильтры и защита ----------
@@ -119,6 +125,7 @@ class AntiDoubleClick(BaseMiddleware):
 
 
 class Form(StatesGroup):
+    lang = State()
     shop = State()
     seller = State()
     phone = State()
@@ -142,11 +149,12 @@ async def start(m: Message, state: FSMContext, bot: Bot):
     if can_use(uid):
         await m.answer(
             "Assalomu alaykum! Bu — <b>Savdo Daftar</b> so'rovnoma boti.\n"
-            f"Yangi so'rovnoma uchun «{BTN_NEW}» tugmasini bosing.",
+            "Здравствуйте! Это бот анкеты <b>Savdo Daftar</b>.\n\n"
+            f"«{BTN_NEW}»",
             reply_markup=main_menu(uid),
         )
         return
-    # Чужой человек: отправляем владельцу запрос на доступ
+    # Чужой человек: отправляем руководителям запрос на доступ
     await m.answer(
         "Bu bot faqat agentlar uchun. Ruxsat so'rovi rahbarga yuborildi, kuting.\n"
         "<i>Бот только для агентов. Запрос на доступ отправлен руководителю.</i>"
@@ -163,7 +171,7 @@ async def start(m: Message, state: FSMContext, bot: Bot):
             await bot.send_message(admin, f"🔑 Просит доступ к анкете: <b>{name}</b>{uname} (ID {uid})",
                                    reply_markup=btns)
         except Exception:
-            log.exception("Не удалось написать владельцу %s", admin)
+            log.exception("Не удалось написать руководителю %s", admin)
 
 
 @router.callback_query(AdminOnly(), F.data.regexp(r"^(ok|no):\d+$"))
@@ -175,59 +183,77 @@ async def access_decision(c: CallbackQuery, bot: Bot):
         chat = await bot.get_chat(uid)
         name = chat.full_name or str(uid)
         db.add_agent(uid, name)
-        log.info("Владелец %s дал доступ агенту %s (%s)", who(c.from_user), uid, name)
+        log.info("Руководитель %s дал доступ агенту %s (%s)", who(c.from_user), uid, name)
         await c.message.answer(f"✅ Доступ выдан: {html.escape(name)}")
-        await bot.send_message(uid, "✅ Ruxsat berildi! /start ni bosing.")
+        await bot.send_message(uid, "✅ Ruxsat berildi! / Доступ открыт! /start")
     else:
-        log.info("Владелец %s отклонил доступ %s", who(c.from_user), uid)
+        log.info("Руководитель %s отклонил доступ %s", who(c.from_user), uid)
         await c.message.answer("Доступ отклонён.")
     await c.answer()
 
 
 # ---------- Отмена в любой момент ----------
-@router.message(Allowed(), F.text.in_({BTN_CANCEL, "/cancel"}))
+@router.message(Allowed(), F.text.in_({BTN_CANCEL, BTN_CANCEL_OLD, "/cancel"}))
 async def cancel(m: Message, state: FSMContext):
+    lang = await lang_of(state)
     await state.clear()
     log.info("Отмена анкеты: %s", who(m.from_user))
-    await m.answer("So'rovnoma bekor qilindi.", reply_markup=main_menu(m.from_user.id))
+    await m.answer(Q.t(lang, "CANCELLED"), reply_markup=main_menu(m.from_user.id))
 
 
 # ---------- Анкета ----------
-@router.message(Allowed(), F.text == BTN_NEW)
+@router.message(Allowed(), F.text.in_({BTN_NEW, BTN_NEW_OLD}))
 async def new_form(m: Message, state: FSMContext):
+    """Начало анкеты: сначала выбор языка."""
     await state.clear()
+    await state.set_state(Form.lang)
+    btns = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text=txt, callback_data=f"lang:{code}") for code, txt in Q.LANGS.items()
+    ]])
+    await m.answer("…", reply_markup=CANCEL_MENU)
+    await m.answer(Q.CHOOSE_LANG, reply_markup=btns)
+
+
+@router.callback_query(Allowed(), Form.lang, F.data.regexp(r"^lang:(uz|ru)$"))
+async def got_lang(c: CallbackQuery, state: FSMContext):
+    lang = c.data.split(":")[1]
+    await state.update_data(lang=lang)
+    await c.message.edit_text(f"{Q.CHOOSE_LANG}\n\n➡️ <b>{Q.LANGS[lang]}</b>", reply_markup=None)
     await state.set_state(Form.shop)
-    await m.answer(Q.INTRO, reply_markup=CANCEL_MENU)
+    await c.message.answer(Q.t(lang, "INTRO"))
+    await c.answer()
 
 
 def clean_text(m: Message, max_len: int = 100) -> str | None:
-    t = (m.text or "").strip()
-    if not t or t.startswith("/"):
+    txt = (m.text or "").strip()
+    if not txt or txt.startswith("/"):
         return None
-    return t[:max_len]
+    return txt[:max_len]
 
 
 @router.message(Allowed(), Form.shop)
 async def got_shop(m: Message, state: FSMContext):
-    t = clean_text(m)
-    if not t:
-        await m.answer("Do'kon nomini matn bilan yozing:")
+    lang = await lang_of(state)
+    txt = clean_text(m)
+    if not txt:
+        await m.answer(Q.t(lang, "ASK_SHOP"))
         return
-    await state.update_data(shop=t)
+    await state.update_data(shop=txt)
     await state.set_state(Form.seller)
-    await m.answer(Q.ASK_NAME)
+    await m.answer(Q.t(lang, "ASK_NAME"))
 
 
 @router.message(Allowed(), Form.seller)
 async def got_seller(m: Message, state: FSMContext):
-    t = clean_text(m)
-    if not t:
-        await m.answer(Q.ASK_NAME)
+    lang = await lang_of(state)
+    txt = clean_text(m)
+    if not txt:
+        await m.answer(Q.t(lang, "ASK_NAME"))
         return
-    await state.update_data(seller=t)
+    await state.update_data(seller=txt)
     await state.set_state(Form.phone)
-    skip = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="O'tkazib yuborish", callback_data="skip_phone")]])
-    await m.answer(Q.ASK_PHONE, reply_markup=skip)
+    skip = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=Q.t(lang, "SKIP"), callback_data="skip_phone")]])
+    await m.answer(Q.t(lang, "ASK_PHONE"), reply_markup=skip)
 
 
 def norm_phone(text: str) -> str | None:
@@ -240,26 +266,22 @@ def norm_phone(text: str) -> str | None:
     return f"+{d[:3]} {d[3:5]} {d[5:8]} {d[8:10]} {d[10:]}"
 
 
-async def ask_q1(msg: Message, state: FSMContext):
-    await state.set_state(Form.q1)
-    await msg.answer(Q.Q1, reply_markup=kb("q1", Q.Q1_OPTIONS))
-
-
 @router.message(Allowed(), Form.phone)
 async def got_phone(m: Message, state: FSMContext):
+    lang = await lang_of(state)
     p = norm_phone(m.text or "")
     if not p:
-        await m.answer(Q.BAD_PHONE)
+        await m.answer(Q.t(lang, "BAD_PHONE"))
         return
     await state.update_data(phone=p)
-    await ask_q1(m, state)
+    await ask(m, state, "q1")
 
 
 @router.callback_query(Allowed(), Form.phone, F.data == "skip_phone")
 async def skip_phone(c: CallbackQuery, state: FSMContext):
     await c.message.edit_reply_markup(reply_markup=None)
     await state.update_data(phone="")
-    await ask_q1(c.message, state)
+    await ask(c.message, state, "q1")
     await c.answer()
 
 
@@ -268,38 +290,33 @@ async def mark_answer(c: CallbackQuery, question: str, answer: str):
     await c.message.edit_text(f"{question}\n\n➡️ <b>{html.escape(answer)}</b>", reply_markup=None)
 
 
-# Порядок вопросов после q2: (состояние, ключ, текст, варианты, следующий)
-SIMPLE = {
-    "q1": (Form.q1, Q.Q1, Q.Q1_OPTIONS),
-    "q3": (Form.q3, Q.Q3, Q.Q3_OPTIONS),
-    "q4": (Form.q4, Q.Q4, Q.Q4_OPTIONS),
-    "q5": (Form.q5, Q.Q5, Q.Q5_OPTIONS),
-    "q6": (Form.q6, Q.Q6, Q.Q6_OPTIONS),
-    "q7": (Form.q7, Q.Q7, Q.Q7_OPTIONS),
-}
+# Простые вопросы: состояние анкеты и ключ текста
+SIMPLE = {"q1": Form.q1, "q3": Form.q3, "q4": Form.q4, "q5": Form.q5, "q6": Form.q6, "q7": Form.q7}
 NEXT = {"q3": "q4", "q4": "q5", "q5": "q6", "q6": "q7", "q7": None}
 
 
 async def ask(msg: Message, state: FSMContext, q: str):
-    st, text, opts = SIMPLE[q]
-    await state.set_state(st)
-    await msg.answer(text, reply_markup=kb(q, opts))
+    lang = await lang_of(state)
+    await state.set_state(SIMPLE[q])
+    await msg.answer(Q.t(lang, q.upper()), reply_markup=kb(q, Q.t(lang, q.upper() + "_OPTIONS")))
 
 
 @router.callback_query(Allowed(), F.data.startswith("a:"))
 async def simple_answer(c: CallbackQuery, state: FSMContext):
     _, q, code = c.data.split(":")
-    st, text, opts = SIMPLE.get(q, (None, None, {}))
+    st = SIMPLE.get(q)
+    lang = await lang_of(state)
+    opts = Q.t(lang, q.upper() + "_OPTIONS") if st else {}
     if st is None or await state.get_state() != st.state or code not in opts:
-        await c.answer("Bu tugma eskirgan.", show_alert=False)
+        await c.answer("Bu tugma eskirgan / Кнопка устарела.")
         return
     await state.update_data(**{q: code})
-    await mark_answer(c, text, opts[code])
+    await mark_answer(c, Q.t(lang, q.upper()), opts[code])
     await c.answer()
     if q == "q1":
         if code == "dastur":
             await state.set_state(Form.q1_program)
-            await c.message.answer(Q.ASK_PROGRAM)
+            await c.message.answer(Q.t(lang, "ASK_PROGRAM"))
         else:
             await start_q2(c.message, state)
         return
@@ -312,101 +329,111 @@ async def simple_answer(c: CallbackQuery, state: FSMContext):
 
 @router.message(Allowed(), Form.q1_program)
 async def got_program(m: Message, state: FSMContext):
-    t = clean_text(m)
-    if not t:
-        await m.answer(Q.ASK_PROGRAM)
+    lang = await lang_of(state)
+    txt = clean_text(m)
+    if not txt:
+        await m.answer(Q.t(lang, "ASK_PROGRAM"))
         return
-    await state.update_data(q1_program=t)
+    await state.update_data(q1_program=txt)
     await start_q2(m, state)
 
 
 async def start_q2(msg: Message, state: FSMContext):
+    lang = await lang_of(state)
     await state.set_state(Form.q2)
     await state.update_data(q2=[])
-    await msg.answer(Q.Q2, reply_markup=kb_q2([]))
+    await msg.answer(Q.t(lang, "Q2"), reply_markup=kb_q2(lang, []))
 
 
 @router.callback_query(Allowed(), Form.q2, F.data.startswith("t:q2:"))
 async def toggle_q2(c: CallbackQuery, state: FSMContext):
+    lang = await lang_of(state)
     code = c.data.split(":")[2]
-    if code not in Q.Q2_OPTIONS:
+    if code not in Q.t(lang, "Q2_OPTIONS"):
         await c.answer()
         return
     chosen = list((await state.get_data()).get("q2", []))
     chosen.remove(code) if code in chosen else chosen.append(code)
     await state.update_data(q2=chosen)
-    await c.message.edit_reply_markup(reply_markup=kb_q2(chosen))
+    await c.message.edit_reply_markup(reply_markup=kb_q2(lang, chosen))
     await c.answer()
 
 
 @router.callback_query(Allowed(), Form.q2, F.data == "d:q2")
 async def done_q2(c: CallbackQuery, state: FSMContext):
+    lang = await lang_of(state)
     chosen = (await state.get_data()).get("q2", [])
     if not chosen:
-        await c.answer(Q.Q2_EMPTY, show_alert=True)
+        await c.answer(Q.t(lang, "Q2_EMPTY"), show_alert=True)
         return
-    await mark_answer(c, Q.Q2, "; ".join(Q.Q2_OPTIONS[x] for x in chosen))
+    opts = Q.t(lang, "Q2_OPTIONS")
+    await mark_answer(c, Q.t(lang, "Q2"), "; ".join(opts[x] for x in chosen))
     await c.answer()
     if "boshqa" in chosen:
         await state.set_state(Form.q2_other)
-        await c.message.answer(Q.ASK_OTHER)
+        await c.message.answer(Q.t(lang, "ASK_OTHER"))
     else:
         await ask(c.message, state, "q3")
 
 
 @router.message(Allowed(), Form.q2_other)
 async def got_other(m: Message, state: FSMContext):
-    t = clean_text(m, 200)
-    if not t:
-        await m.answer(Q.ASK_OTHER)
+    lang = await lang_of(state)
+    txt = clean_text(m, 200)
+    if not txt:
+        await m.answer(Q.t(lang, "ASK_OTHER"))
         return
-    await state.update_data(q2_other=t)
+    await state.update_data(q2_other=txt)
     await ask(m, state, "q3")
 
 
 def card(d: dict) -> str:
-    """Карточка анкеты на узбекском — для проверки агентом."""
-    e = html.escape
-    q1 = Q.Q1_OPTIONS[d["q1"]] + (f" ({e(d['q1_program'])})" if d.get("q1_program") else "")
-    q2 = "; ".join(Q.Q2_OPTIONS[x] for x in d["q2"]) + (f" ({e(d['q2_other'])})" if d.get("q2_other") else "")
+    """Карточка анкеты на языке анкеты — для проверки агентом."""
+    e, lang = html.escape, d.get("lang", "uz")
+    o = lambda k: Q.t(lang, k + "_OPTIONS")
+    q1 = o("Q1")[d["q1"]] + (f" ({e(d['q1_program'])})" if d.get("q1_program") else "")
+    q2 = "; ".join(o("Q2")[x] for x in d["q2"]) + (f" ({d['q2_other']})" if d.get("q2_other") else "")
     return (
         f"🏪 <b>{e(d['shop'])}</b>\n👤 {e(d['seller'])}\n📞 {d.get('phone') or '—'}\n\n"
-        f"1. {q1}\n2. {e(q2)}\n3. {Q.Q3_OPTIONS[d['q3']]}\n4. {Q.Q4_OPTIONS[d['q4']]}\n"
-        f"5. {Q.Q5_OPTIONS[d['q5']]}\n6. {Q.Q6_OPTIONS[d['q6']]}\n7. {Q.Q7_OPTIONS[d['q7']]}"
+        f"1. {q1}\n2. {e(q2)}\n3. {o('Q3')[d['q3']]}\n4. {o('Q4')[d['q4']]}\n"
+        f"5. {o('Q5')[d['q5']]}\n6. {o('Q6')[d['q6']]}\n7. {o('Q7')[d['q7']]}"
     )
 
 
 async def show_confirm(msg: Message, state: FSMContext):
     await state.set_state(Form.confirm)
     d = await state.get_data()
+    lang = d.get("lang", "uz")
     btns = InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="✅ Saqlash", callback_data="save"),
-        InlineKeyboardButton(text="❌ Bekor qilish", callback_data="drop"),
+        InlineKeyboardButton(text=Q.t(lang, "SAVE"), callback_data="save"),
+        InlineKeyboardButton(text=Q.t(lang, "DROP"), callback_data="drop"),
     ]])
-    await msg.answer("Tekshiring:\n\n" + card(d), reply_markup=btns)
+    await msg.answer(Q.t(lang, "CHECK") + "\n\n" + card(d), reply_markup=btns)
 
 
 @router.callback_query(Allowed(), Form.confirm, F.data.in_({"save", "drop"}))
 async def confirm(c: CallbackQuery, state: FSMContext, bot: Bot):
     await c.message.edit_reply_markup(reply_markup=None)  # сразу убираем кнопки
     uid = c.from_user.id
+    d = await state.get_data()
+    lang = d.get("lang", "uz")
     if c.data == "drop":
         await state.clear()
-        await c.message.answer("So'rovnoma bekor qilindi.", reply_markup=main_menu(uid))
+        await c.message.answer(Q.t(lang, "CANCELLED"), reply_markup=main_menu(uid))
         await c.answer()
         return
-    d = await state.get_data()
     d.update(agent_id=uid, agent_name=c.from_user.full_name)
     num = db.save_answer(d)
     await state.clear()
     log.info("Анкета №%s сохранена агентом %s: %s", num, who(c.from_user),
-             {k: d.get(k) for k in ("shop", "q1", "q2", "q3", "q4", "q5", "q6", "q7")})
-    await c.message.answer(f"✅ Saqlandi (№{num}).\n\n{Q.THANKS_HINT}", reply_markup=main_menu(uid))
+             {k: d.get(k) for k in ("lang", "shop", "q1", "q2", "q3", "q4", "q5", "q6", "q7")})
+    await c.message.answer(Q.t(lang, "SAVED").format(n=num) + "\n\n" + Q.t(lang, "THANKS"),
+                           reply_markup=main_menu(uid))
     await c.answer()
-    # Короткое уведомление владельцу
+    # Короткое уведомление руководителям (на русском)
     e = html.escape
     note = (
-        f"📝 Анкета №{num} — {e(d['shop'])} (агент {e(d['agent_name'])})\n"
+        f"📝 Анкета №{num} — {e(d['shop'])} (агент {e(d['agent_name'])}, {Q.RU['lang'][lang].lower()})\n"
         f"Нужен бот: <b>{Q.RU['q5'][d['q5']]}</b> · Платить: {Q.RU['q6'][d['q6']]} · "
         f"Пробует: {Q.RU['q7'][d['q7']]}"
     )
@@ -415,12 +442,12 @@ async def confirm(c: CallbackQuery, state: FSMContext, bot: Bot):
             try:
                 await bot.send_message(admin, note)
             except Exception:
-                log.exception("Не удалось уведомить владельца %s", admin)
+                log.exception("Не удалось уведомить руководителя %s", admin)
 
 
-@router.callback_query(Allowed(), F.data.in_({"save", "drop", "skip_phone", "d:q2"}) | F.data.startswith("t:q2:"))
+@router.callback_query(Allowed(), F.data.in_({"save", "drop", "skip_phone", "d:q2"}) | F.data.startswith("t:q2:") | F.data.startswith("lang:"))
 async def stale(c: CallbackQuery):
-    await c.answer("Bu tugma eskirgan.")
+    await c.answer("Bu tugma eskirgan / Кнопка устарела.")
 
 
 # ---------- Владелец: итоги и агенты ----------
@@ -475,14 +502,14 @@ async def remove_do(c: CallbackQuery):
 @router.message(Allowed())
 async def fallback(m: Message, state: FSMContext):
     if await state.get_state():
-        await m.answer("Iltimos, yuqoridagi tugmalardan birini bosing.")
+        await m.answer(Q.t(await lang_of(state), "PRESS_BUTTON"))
     else:
-        await m.answer(f"«{BTN_NEW}» tugmasini bosing.", reply_markup=main_menu(m.from_user.id))
+        await m.answer(f"«{BTN_NEW}»", reply_markup=main_menu(m.from_user.id))
 
 
 @router.message()
 async def stranger(m: Message):
-    await m.answer("Bot faqat agentlar uchun. /start ni bosing.")
+    await m.answer("Bot faqat agentlar uchun / Бот только для агентов. /start")
 
 
 @router.errors()
@@ -492,7 +519,7 @@ async def on_error(event: ErrorEvent):
     msg = upd.message or (upd.callback_query.message if upd.callback_query else None)
     if msg:
         try:
-            await msg.answer("⚠️ Xatolik yuz berdi. Qaytadan urinib ko'ring.")
+            await msg.answer("⚠️ Xatolik yuz berdi / Произошла ошибка. Qaytadan urinib ko'ring / Попробуйте ещё раз.")
         except Exception:
             pass
 
